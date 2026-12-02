@@ -12,12 +12,27 @@ import { promisify } from 'node:util';
 const scryptAsync = promisify(scrypt);
 const DIR = process.env.DATA_DIR || fileURLToPath(new URL('./data/', import.meta.url));
 const FILE = join(DIR, 'accounts.json');
-const TOKEN_TTL = 30 * 24 * 60 * 60 * 1000;
 const INVITE_TTL = 7 * 24 * 60 * 60 * 1000;
 // Letters/digits in any script plus _ . - and @ + so an email works as a name.
 const NAME = /^[\p{L}\p{N}_.@+-]{3,64}$/u;
-// Without AUTH_SECRET (local dev) sessions simply end when the process restarts.
-const SECRET = process.env.AUTH_SECRET || randomBytes(32).toString('hex');
+// Logins last until logout, so the key signing them must outlive a restart: set
+// AUTH_SECRET wherever the disk is wiped. Elsewhere one is kept next to the accounts.
+const SECRET = process.env.AUTH_SECRET || savedSecret();
+
+function savedSecret() {
+  const file = join(DIR, 'auth-secret');
+  try {
+    const saved = readFileSync(file, 'utf8').trim();
+    if (saved) return saved;
+  } catch {
+    // First boot: made below.
+  }
+  console.warn('AUTH_SECRET is not set: logins last only as long as this data folder');
+  const secret = randomBytes(32).toString('hex');
+  mkdirSync(DIR, { recursive: true });
+  writeFileSync(file, secret, { mode: 0o600 });
+  return secret;
+}
 
 // Null-prototype maps: a name like "__proto__" is just another key.
 const dict = (obj) => Object.assign(Object.create(null), obj);
@@ -102,18 +117,25 @@ export async function changePassword(name, current, pass) {
   const hash = await hashOf(pass, salt);
   const user = db.users[keyOf(name)];
   if (!user) return false; // removed while we were hashing
-  Object.assign(user, { salt, hash, since: Date.now() });
+  Object.assign(user, { salt, hash, since: Date.now(), changed: true });
   save();
   return true;
 }
 
 // --- sessions ----------------------------------------------------------------
+// A login has no end date. It stops at logout (the device drops its token), a
+// password change or the account's removal.
 
 const sign = (data) => createHmac('sha256', SECRET).update(data).digest('base64url');
 
+// Marks which ADMIN_PASS the owner's password came from. It is the same after
+// every restart, even on a wiped disk where `since` starts over, so a login
+// carrying it stays good until ADMIN_PASS or the password changes.
+const seedOf = (name, pass) => sign(`seed\0${keyOf(name)}\0${pass}`);
+const liveSeed = (user) => (user?.seed && !user.changed ? user.seed : undefined);
+
 export function issueToken(name) {
-  const now = Date.now();
-  const body = Buffer.from(JSON.stringify({ u: name, iat: now, exp: now + TOKEN_TTL })).toString('base64url');
+  const body = Buffer.from(JSON.stringify({ u: name, iat: Date.now(), seed: liveSeed(db.users[keyOf(name)]) })).toString('base64url');
   return `${body}.${sign(body)}`;
 }
 
@@ -125,12 +147,12 @@ export function readToken(token) {
   if (mac.length !== expected.length || !timingSafeEqual(Buffer.from(mac), Buffer.from(expected))) return null;
   try {
     // Tokens from before `iat` existed count as issued at 0.
-    const { u, iat = 0, exp } = JSON.parse(Buffer.from(body, 'base64url').toString());
+    const { u, iat = 0, seed } = JSON.parse(Buffer.from(body, 'base64url').toString());
     // A removed account loses its sessions too, and a session older than the
     // account's `since` (last password change, or a removed name signed up
-    // again) is void.
+    // again) is void, unless it carries the owner's current seed.
     const user = typeof u === 'string' ? db.users[keyOf(u)] : null;
-    return exp > Date.now() && user && iat >= (user.since ?? 0) ? user.name : null;
+    return user && (iat >= (user.since ?? 0) || (seed && seed === liveSeed(user))) ? user.name : null;
   } catch {
     return null;
   }
@@ -208,20 +230,28 @@ export function revokeInvite(code) {
 }
 
 // First boot or config update: the owner account comes from ADMIN_USER / ADMIN_PASS.
-// Whenever ADMIN_PASS is set in the environment, ensure the owner password matches ADMIN_PASS.
+// A new ADMIN_PASS resets the owner's password and ends their logins. An ordinary
+// restart changes nothing: not the logins, nor a password set on the site since.
 export async function seedAdmin(name, pass) {
   if (!validName(name) || !validPass(pass)) return;
   const key = keyOf(name);
   const existingOwner = Object.values(db.users).find((u) => u.by === null);
   if (!existingOwner) {
-    await createUser(name, pass);
+    if (!(await createUser(name, pass))) return;
+    db.users[key].seed = seedOf(name, pass);
+    save();
     console.log(`created the first account: ${name}`);
-  } else {
-    const target = db.users[key] || existingOwner;
+    return;
+  }
+  const target = db.users[key] || existingOwner;
+  const seed = seedOf(target.name, pass);
+  if (target.seed === seed) return;
+  if (!(await checkPassword(target.name, pass))) {
     const salt = randomBytes(16).toString('base64');
     const hash = await hashOf(pass, salt);
     Object.assign(target, { salt, hash, since: Date.now() });
-    save();
     console.log(`synced admin password for: ${target.name}`);
   }
+  Object.assign(target, { seed, changed: false });
+  save();
 }

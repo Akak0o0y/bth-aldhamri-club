@@ -98,8 +98,8 @@ export async function loadMembers() {
 export const removeUser = (name) => call(`/api/users/${encodeURIComponent(name)}`, { method: 'DELETE', auth: true });
 export const revokeInvite = (code) => call(`/api/invites/${encodeURIComponent(code)}`, { method: 'DELETE', auth: true });
 
-// Drops a session the relay no longer accepts (expired, password changed or
-// account removed) and refreshes the owner flag and channel; a network failure
+// Logins have no end date. Drops one the relay no longer accepts (password
+// changed or account removed) and refreshes the owner flag and channel; a network failure
 // keeps it.
 export function checkSession() {
   const { token } = authStore.get();

@@ -141,7 +141,7 @@ RAM capacity alone does not determine success. Test the actual 8 GB laptop while
 
 ## Account handling
 
-Login uses the same account API as the website. The password is prompted without echo and never saved or placed on a process command line. The returned session token is encrypted with Windows DPAPI for the current Windows user in `%LOCALAPPDATA%\Dhamri\session.json`. `dhamri logout` removes it locally; it does not revoke other device sessions.
+Login uses the same account API as the website. The password is prompted without echo and never saved or placed on a process command line. The returned session token is encrypted with Windows DPAPI for the current Windows user in `%LOCALAPPDATA%\Dhamri\session.json`. The login has no end date: it stays until `dhamri logout`, a password change or the account's removal. If the account server is asleep or unreachable, the saved login is kept. `dhamri logout` removes it locally; it does not revoke other device sessions. To end every login, for example after losing a laptop, change the password.
 
 The bundled DPAPI PowerShell helper runs with a process-only execution-policy setting so it can work after downloading the ZIP. It does not change the machine/user policy and cannot override organizational Group Policy.
 

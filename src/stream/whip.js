@@ -178,7 +178,7 @@ export class WhipPublisher {
       if (res.status === 401 || res.status === 403) {
         // Missing or wrong publish password: retrying can't fix that.
         this.#teardown();
-        this.#status('unauthorized', o.token || o.user ? 'الحساب غير مقبول أو انتهت الجلسة — سجّل الدخول من جديد' : 'البث لأصحاب الحسابات — سجّل الدخول أولاً');
+        this.#status('unauthorized', o.token || o.user ? 'تعذّر التحقق من الحساب — حاول مجدداً، أو سجّل الدخول من جديد' : 'البث لأصحاب الحسابات — سجّل الدخول أولاً');
         this.#stopped = true;
         return;
       }

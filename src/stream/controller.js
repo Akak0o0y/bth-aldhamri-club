@@ -2,7 +2,7 @@
 // the UI reads from. Only one peer connection is alive at a time: a host
 // stops watching while on air, so the machine never decodes and encodes the
 // same stream at once.
-import { authStore, signOut } from '../auth/session';
+import { authStore, checkSession } from '../auth/session';
 import { createStore } from '../lib/store';
 import { prefsStore, setPref, toast } from '../ui/prefs';
 import { VIDEO_CODECS, probeDecoder } from './codecs';
@@ -300,7 +300,9 @@ function startPublisher(stream, { source, codecId, kbps, fps, contentHint }) {
       if (publisher !== current) return;
       if (status === 'unauthorized') {
         // Say why once and go back to watching instead of a stuck red chip.
-        if (token) signOut();
+        // The media server also refuses when it can't reach the relay, so let
+        // the relay say whether this login is really over.
+        checkSession();
         toast(message, 'warn');
         stopLive();
         return;

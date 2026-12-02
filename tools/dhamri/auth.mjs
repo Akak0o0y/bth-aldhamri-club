@@ -48,9 +48,16 @@ export function prompt(label, secret = false) {
   });
 }
 
+// The account server sleeps when idle and can need about a minute to wake up.
+async function accountRequest(url, init) {
+  const waking = setTimeout(() => console.error('Waking the account server. This can take about a minute...'), 4000);
+  try { return await fetch(url, { ...init, redirect: 'error', signal: AbortSignal.timeout(90000) }); }
+  finally { clearTimeout(waking); }
+}
+
 export async function loginRequest(relay, name, pass) {
-  const response = await fetch(`${secureUrl(relay)}/api/login`, {
-    method: 'POST', redirect: 'error', signal: AbortSignal.timeout(12000),
+  const response = await accountRequest(`${secureUrl(relay)}/api/login`, {
+    method: 'POST',
     headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, pass }),
   });
   if (!response.ok) throw new Error(response.status === 429 ? 'Too many login attempts. Wait before trying again.' : `Login failed (HTTP ${response.status}). Check your broadcaster account.`);
@@ -78,8 +85,11 @@ export async function loadSession(options) {
   const relay = secureUrl(options.relay || stored.relay);
   if (server !== stored.server || relay !== stored.relay) throw new Error('This login belongs to a different server. Run dhamri login with the new --server and --relay.');
   const token = await protect(stored.encrypted, 'unprotect');
-  const response = await fetch(`${relay}/api/me`, { headers: { Authorization: `Bearer ${token}` }, redirect: 'error', signal: AbortSignal.timeout(12000) });
-  if (!response.ok) throw new Error(`Login is unavailable or expired (HTTP ${response.status}). Run dhamri login.`);
+  let response;
+  try { response = await accountRequest(`${relay}/api/me`, { headers: { Authorization: `Bearer ${token}` } }); }
+  catch { throw new Error('The account server could not be reached. Your login is still saved; check the connection and try again.'); }
+  if (response.status === 401) throw new Error('The server no longer accepts this login (password changed or account removed). Run dhamri login.');
+  if (!response.ok) throw new Error(`The account server is unavailable (HTTP ${response.status}). Your login is still saved; try again shortly.`);
   const account = await response.json();
   if (typeof account.room !== 'string' || !/^[^/\s?#]+$/.test(account.room)) throw new Error('Account has no valid broadcast channel.');
   return { token, room: account.room, name: account.name, server, relay };
