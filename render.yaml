@@ -9,10 +9,13 @@ services:
     envVars:
       - key: ALLOWED_ORIGINS
         value: "*"
+      # The owner's login, recreated from these on every boot. Set both in the
+      # Render dashboard: this repo is public, and sync: false keeps deploys
+      # from overwriting them.
       - key: ADMIN_USER
-        value: majlis-host
+        sync: false
       - key: ADMIN_PASS
-        generateValue: true
+        sync: false
       # Signs logins. Without a fixed value every restart logs everyone out.
       - key: AUTH_SECRET
         generateValue: true
